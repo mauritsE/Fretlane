@@ -61,6 +61,7 @@ async function startLibraryServer(): Promise<RunningServer> {
     // The Mac App Store build is paid up front and may not unlock features with an outside
     // purchase, so the tab editor is simply included there (no Fretlane Cloud plan check).
     premiumIncluded: !!process.mas,
+    appVersion: app.getVersion(),
   };
   // A fixed port keeps the page's origin stable between runs; fall back to the next ones if taken.
   for (let port = FIRST_PORT; port < FIRST_PORT + PORT_ATTEMPTS; port++) {
