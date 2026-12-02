@@ -37,6 +37,9 @@ const rows: CloudTabRow[] = [
 const access = new Set<string>();
 const refresh = new Set<string>();
 let n = 0;
+/** What the app said about itself on /connect, and what it reported to the sign-in log. */
+let askedBy = '';
+const signInLog: string[] = [];
 const issued = () => {
   n++;
   access.add(`a${n}`);
@@ -56,9 +59,16 @@ const fake = http.createServer(async (req, res) => {
     const back = new URL(url.searchParams.get('return')!);
     back.searchParams.set('state', url.searchParams.get('state')!);
     back.searchParams.set('token_hash', 'hash-ok');
+    askedBy = url.searchParams.get('device') ?? '';
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end(`<a id="approve" href="${back.toString().replace(/"/g, '&quot;')}">Connect</a>`);
     return;
+  }
+  if (url.pathname === '/api/public/app/connection') {
+    // The website's sign-in log: the app reports its session after signing in and before signing out.
+    if (!access.has(String(req.headers.authorization).replace('Bearer ', ''))) return json(401, {});
+    signInLog.push(req.method === 'DELETE' ? 'signed_out' : `connected:${(JSON.parse(body || '{}') as { device?: string }).device ?? ''}`);
+    return json(200, { ok: true });
   }
   if (req.headers.apikey !== 'pk') return json(401, { msg: 'no apikey' });
   const b = body ? (JSON.parse(body) as Record<string, string>) : {};
@@ -110,6 +120,8 @@ await site.click('#approve');
 await site.waitForLoadState();
 const callbackText = (await site.textContent('body')) ?? '';
 check(/connected to Fretlane Cloud as player@example\.com/.test(callbackText), 'the callback page confirms the sign-in');
+check(/^Fretlane( [\d.]+)? · /.test(askedBy), `the website is told which computer asks to sign in (${askedBy})`);
+check(signInLog.length === 1 && signInLog[0] === `connected:${askedBy}`, "the app reports its sign-in to the website's sign-in log");
 await site.close();
 
 await page.waitForSelector('.cloud-tab', { timeout: 10000 });
@@ -150,6 +162,7 @@ await page.waitForSelector('.cloud-account button');
 await page.click('.cloud-account button');
 await page.waitForSelector('.cloud-dialog a.button.primary');
 check(!existsSync(path.join(libraryDir, 'cloud.json')), 'sign out forgets the session');
+check(signInLog.at(-1) === 'signed_out', "signing out is reported to the website's sign-in log");
 await page.waitForSelector('.account-chip:not(.signed-in):not(.hidden)');
 check(((await page.locator('.account-chip').textContent()) ?? '') === 'Sign in', 'after sign out the top bar offers Sign in again');
 

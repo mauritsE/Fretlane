@@ -8,13 +8,15 @@
  * Overrides for testing or self-hosting: FRETLANE_CLOUD_SITE, FRETLANE_CLOUD_API, FRETLANE_CLOUD_KEY.
  */
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { envVar } from '../shared/brand.ts';
+import { APP_NAME, envVar } from '../shared/brand.ts';
 import {
   CLOUD_TAB_COLUMNS,
   DEFAULT_CLOUD,
   connectUrl,
+  deviceLabel,
   isLoopbackHttpUrl,
   type CloudConfig,
   type CloudStatus,
@@ -40,6 +42,8 @@ interface StoredSession {
   email: string;
   /** The Supabase user id: the folder of the user's files in the `tabs` bucket. */
   userId?: string;
+  /** The website's sign-in log knows about this session. */
+  reported?: boolean;
 }
 
 interface Session extends StoredSession {
@@ -73,12 +77,16 @@ export class FretlaneCloud {
   private stored: StoredSession | null = null;
   private readonly pending = new Map<string, number>();
   private refreshing: Promise<Session> | null = null;
+  /** What the website shows and logs for this app, e.g. "Fretlane 0.4.0 · macOS · Studio-Mac". */
+  private readonly device: string;
 
   constructor(
     libraryDir: string,
     private readonly config: CloudConfig = cloudConfigFromEnv(),
     private readonly fetchImpl: typeof fetch = fetch,
+    appVersion?: string,
   ) {
+    this.device = deviceLabel(APP_NAME, appVersion, process.platform, os.hostname());
     this.file = path.join(libraryDir, 'cloud.json');
     this.premiumFile = path.join(libraryDir, 'premium.json');
   }
@@ -86,7 +94,7 @@ export class FretlaneCloud {
   async init(): Promise<void> {
     try {
       const data = JSON.parse(await fs.readFile(this.file, 'utf8')) as Partial<StoredSession>;
-      if (data.refreshToken) this.stored = { refreshToken: data.refreshToken, email: data.email ?? '', ...(data.userId ? { userId: data.userId } : {}) };
+      if (data.refreshToken) this.stored = { refreshToken: data.refreshToken, email: data.email ?? '', ...(data.userId ? { userId: data.userId } : {}), ...(data.reported ? { reported: true } : {}) };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
@@ -103,7 +111,7 @@ export class FretlaneCloud {
     for (const [s, exp] of this.pending) if (exp < now) this.pending.delete(s);
     const state = randomBytes(24).toString('base64url');
     this.pending.set(state, now + LOGIN_TTL_MS);
-    return { url: connectUrl(this.config.siteUrl, callbackUrl, state) };
+    return { url: connectUrl(this.config.siteUrl, callbackUrl, state, this.device) };
   }
 
   /** The website sent the browser back with a one-time token: trade it for this app's own session. */
@@ -114,10 +122,38 @@ export class FretlaneCloud {
     this.pending.delete(state);
     const body = await this.authRequest('verify', { type: 'magiclink', token_hash: tokenHash });
     await this.saveSession(body);
+    // A new session: the website's log doesn't know it yet, whatever it knew of the previous one.
+    if (this.stored) delete this.stored.reported;
+    await this.reportSignIn(state);
     return this.status();
   }
 
+  /**
+   * Tells the website's sign-in log that this app now has a session: with `state`, the one that
+   * came from the approval just given; without, a session from before the log existed (called at
+   * startup until the website has it). Best effort: signing in doesn't depend on it, and a website
+   * from before the log answers 404.
+   */
+  async reportSignIn(state?: string): Promise<void> {
+    if (!this.stored || (!state && this.stored.reported)) return;
+    try {
+      const res = await this.authed(this.connectionUrl, { method: 'POST', body: JSON.stringify({ ...(state ? { state } : {}), device: this.device }), passErrors: true });
+      if (res.ok && this.stored) {
+        this.stored = { ...this.stored, reported: true };
+        await this.writeStored();
+      }
+    } catch {
+      /* offline or signed out meanwhile: tried again at the next start */
+    }
+  }
+
+  private get connectionUrl(): string {
+    return new URL('/api/public/app/connection', this.config.siteUrl).toString();
+  }
+
   async logout(): Promise<CloudStatus> {
+    // For the website's sign-in log, while the session still works. Best effort.
+    if (this.stored) await this.authed(this.connectionUrl, { method: 'DELETE', passErrors: true }).catch(() => undefined);
     const session = this.session;
     this.session = null;
     this.stored = null;
@@ -410,7 +446,7 @@ export class FretlaneCloud {
     const userId = body.user?.id ?? this.stored?.userId;
     if (userId) session.userId = userId;
     this.session = session;
-    this.stored = { refreshToken: session.refreshToken, email: session.email, ...(userId ? { userId } : {}) };
+    this.stored = { refreshToken: session.refreshToken, email: session.email, ...(userId ? { userId } : {}), ...(this.stored?.reported ? { reported: true } : {}) };
     await this.writeStored();
     return session;
   }

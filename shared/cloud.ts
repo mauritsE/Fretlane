@@ -7,6 +7,10 @@
  * the browser. The user signs in there with Google, and the site sends the browser back to the app's
  * callback with a one-time `token_hash`. The app trades that for its own session, so it never shares
  * (and never rotates away) the website's session.
+ *
+ * The website keeps a log of every sign-in (the user sees it on their account page and can revoke
+ * an app there). The app does its part: it says which computer is asking (`deviceLabel`), and tells
+ * the website when it signed in and when it signs out (`/api/public/app/connection`).
  */
 import type { NewSongInput, Song, SyncPoint } from './types.ts';
 import { parseMediaLink } from './util.ts';
@@ -71,11 +75,24 @@ export function isLoopbackHttpUrl(input: string): boolean {
   }
 }
 
-export function connectUrl(siteUrl: string, callbackUrl: string, state: string): string {
+/** `device` (see `deviceLabel`) is shown on the approval page and kept in the website's sign-in log. */
+export function connectUrl(siteUrl: string, callbackUrl: string, state: string, device?: string): string {
   const url = new URL('/connect', siteUrl);
   url.searchParams.set('return', callbackUrl);
   url.searchParams.set('state', state);
+  if (device) url.searchParams.set('device', device);
   return url.toString();
+}
+
+/**
+ * What this app tells the website about itself when it signs in, so the user can recognise the
+ * computer when approving and later in the sign-in list on their account page:
+ * "Fretlane 0.4.0 · macOS · Studio-Mac". At most 80 characters, the website's limit.
+ */
+export function deviceLabel(appName: string, version: string | undefined, platform: string, hostname: string): string {
+  const system = ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[platform] ?? platform;
+  const host = hostname.replace(/\.(local|lan|home)$/i, '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim();
+  return [version ? `${appName} ${version}` : appName, system, host].filter(Boolean).join(' · ').slice(0, 80);
 }
 
 /** The file extension of a cloud tab, from `format` or else the storage path. */
