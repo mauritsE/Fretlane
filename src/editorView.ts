@@ -24,6 +24,7 @@ import * as cmd from '../shared/editor/commands.ts';
 import {
   MAX_PROMPT_CHARS,
   MAX_RIFF_BARS,
+  MAX_REFERENCE_BARS,
   applyRiff,
   buildRiffRequest,
   riffRequestProblem,
@@ -32,6 +33,8 @@ import {
   describeWritten,
   riffFromAnswer,
   riffQuestion,
+  riffReference,
+  type RiffReference,
   type AssistantStatus,
   type AssistantUsage,
   type RiffRequest,
@@ -53,6 +56,8 @@ type RiffOpts = Parameters<typeof buildRiffRequest>[2];
 
 /** Copied bars, kept while the app is open so they can be pasted into another song too. */
 let clipboard: DocBar[] = [];
+/** Bars marked as the riff assistant's style reference, kept while the app is open so another song can use them too. */
+let styleReference: RiffReference | null = null;
 
 const DURATION_LABELS: Record<DurationValue, string> = { 1: '𝅝', 2: '𝅗𝅥', 4: '♩', 8: '♪', 16: '𝅘𝅥𝅯', 32: '𝅘𝅥𝅰' };
 const DURATION_NAMES: Record<DurationValue, string> = { 1: 'Whole', 2: 'Half', 4: 'Quarter', 8: 'Eighth', 16: 'Sixteenth', 32: 'Thirty-second' };
@@ -211,13 +216,15 @@ export async function renderEditor(root: HTMLElement, songId: string): Promise<C
   const aiBarsLabel = h('label.inline', {}, aiBars);
   const aiGo = h('button.primary.ai-go', { title: 'Ctrl+Enter in the box does the same' });
   const aiResult = h('div.ai-result.hidden');
+  /** The style reference: which bars are marked, or a button to mark the selected ones. */
+  const aiRef = h('div.ai-ref.hidden');
   const aiMeterFill = h('div.ai-meter-fill');
   const aiMeterText = h('span.ai-meter-text');
   const aiMeter = h('div.ai-meter.hidden', { role: 'meter', 'aria-label': 'Assistant bars used this month', 'aria-valuemin': 0 }, h('div.ai-meter-track', {}, aiMeterFill), aiMeterText);
   const aiMoreBars = h('a.button.small.ai-more.hidden', { target: '_blank', rel: 'noopener', title: 'Bigger plans include more assistant bars a month' }, 'Get more bars');
   /** Why the assistant can't be used yet (signed out, no paid plan), with the way to fix it. */
   const aiLock = h('div.ai-lock.hidden');
-  const aiPanel = h('section.ai-panel', {}, h('h3', {}, 'Riff assistant ', h('span.badge.ai-badge', { title: 'Written by Claude' }, 'AI')), aiLock, aiMode, aiPrompt, aiIdeas, h('div.ai-row', {}, aiBarsLabel, h('span.spacer'), aiGo), aiResult, aiMeter, aiMoreBars);
+  const aiPanel = h('section.ai-panel', {}, h('h3', {}, 'Riff assistant ', h('span.badge.ai-badge', { title: 'Written by Claude' }, 'AI')), aiLock, aiMode, aiPrompt, aiIdeas, aiRef, h('div.ai-row', {}, aiBarsLabel, h('span.spacer'), aiGo), aiResult, aiMeter, aiMoreBars);
 
   root.replaceChildren(
     h(
@@ -1041,7 +1048,7 @@ export async function renderEditor(root: HTMLElement, songId: string): Promise<C
   let aiLocked = false;
   let aiWatch: number | undefined;
   /** The last riff put in the song, for "Try again" and "Undo". `doc` is the document right after it. */
-  let lastAi: { request: RiffRequest; target: RiffTarget; cursor: Cursor; doc: SongDoc } | null = null;
+  let lastAi: { request: RiffRequest; opts: RiffOpts; target: RiffTarget; cursor: Cursor; doc: SongDoc } | null = null;
   /**
    * Claude asked a question instead of writing (the style was unclear): the request it was about,
    * until the guitarist answers it, lets Claude decide or drops it. `opts.prompt` is their first words.
@@ -1070,6 +1077,7 @@ export async function renderEditor(root: HTMLElement, songId: string): Promise<C
     aiGo.disabled = aiLocked || (!aiBusy && !aiAsked && improving && count > MAX_RIFF_BARS);
     if (aiGo.disabled && !aiLocked) aiMode.textContent = `Select at most ${MAX_RIFF_BARS} bars to improve.`;
     aiPrompt.disabled = !!aiBusy || aiLocked;
+    drawReference(improving && !aiAsked ? r : null);
     const ideasKey = `${mode}:${doc.tracks[cursor.track].kind}`;
     if (ideasKey === aiShownMode) return;
     aiShownMode = ideasKey;
@@ -1081,6 +1089,45 @@ export async function renderEditor(root: HTMLElement, songId: string): Promise<C
     aiPrompt.placeholder = improving ? 'What should change? (optional) e.g. "more syncopation"' : 'Describe the riff, e.g. "a funky riff in E minor"';
     const ideas = improving ? IMPROVE_IDEAS : GENERATE_IDEAS[doc.tracks[cursor.track].kind];
     aiIdeas.replaceChildren(...ideas.map((idea) => h('button.chip', { type: 'button', onclick: () => (aiPrompt.value = idea) }, idea)));
+  }
+
+  let aiRefShown = '';
+  /** Which bars are the style reference, and with bars selected, a button to mark them instead. */
+  function drawReference(selected: { from: number; to: number } | null): void {
+    const key = `${styleReference?.label ?? ''}|${selected ? `${selected.from}-${selected.to}` : ''}`;
+    if (key === aiRefShown) return;
+    aiRefShown = key;
+    const children: HTMLElement[] = [];
+    if (styleReference) {
+      children.push(
+        h('span.ai-ref-label', { title: 'The assistant writes in the style of these bars, as they were when you marked them. It works in other songs too, until you close the app.' }, `Style reference: ${styleReference.label}`),
+        h('button', { type: 'button', title: 'Stop using the style reference', 'aria-label': 'Stop using the style reference', onclick: () => setReference(null) }, '✕'),
+      );
+    }
+    // The selected bars, unless they are the reference already.
+    if (selected && !(styleReference && riffReference(doc, selected)?.label === styleReference.label)) {
+      const n = selected.to - selected.from + 1;
+      const label = n > MAX_REFERENCE_BARS ? `Use bars ${selected.from + 1}–${selected.from + MAX_REFERENCE_BARS} as style reference` : 'Use as style reference';
+      children.push(
+        h('button.small', {
+          type: 'button',
+          title: 'The assistant writes new parts in the style of these bars (their rhythm, picking, techniques and feel), here or in another song',
+          onclick: () => {
+            const ref = riffReference(doc, selected);
+            if (ref) setReference(ref);
+            else toast('Those bars are empty: select bars with notes.');
+          },
+        }, styleReference && n <= MAX_REFERENCE_BARS ? 'Use these instead' : label),
+      );
+    }
+    aiRef.replaceChildren(...children);
+    aiRef.classList.toggle('hidden', !children.length);
+  }
+
+  function setReference(ref: RiffReference | null): void {
+    styleReference = ref;
+    drawAssistant();
+    if (ref) toast(`Style reference: ${ref.label}`);
   }
 
   /** The bar under the assistant: the plan's bars used this month. Hidden when nothing is counted. */
@@ -1165,9 +1212,8 @@ export async function renderEditor(root: HTMLElement, songId: string): Promise<C
     if (again && lastAi) {
       // Take the previous attempt out first, so the new one starts from the same song.
       if (doc === lastAi.doc) restore(history.undo({ doc, cursor }));
-      ({ request, target, cursor: from } = lastAi);
+      ({ request, opts, target, cursor: from } = lastAi);
       track = from.track;
-      opts = request.mode === 'improve' ? { mode: 'improve', range: target.replace!, prompt: request.prompt } : { mode: 'generate', at: target.at!, bars: request.bars, prompt: request.prompt };
     } else if (aiAsked) {
       // The answer goes with the request the question was about, built again from the song as it is now.
       const asked = aiAsked;
@@ -1187,11 +1233,11 @@ export async function renderEditor(root: HTMLElement, songId: string): Promise<C
       if (selectAnchor !== null) {
         const range = selection();
         target = { replace: range };
-        opts = { mode: 'improve', range, prompt };
+        opts = { mode: 'improve', range, prompt, reference: styleReference };
       } else {
         const at = generateAt();
         target = { at };
-        opts = { mode: 'generate', at, bars: Number(aiBars.value), prompt };
+        opts = { mode: 'generate', at, bars: Number(aiBars.value), prompt, reference: styleReference };
       }
       request = buildRiffRequest(doc, track, opts);
     }
@@ -1258,7 +1304,7 @@ export async function renderEditor(root: HTMLElement, songId: string): Promise<C
       apply(e);
       // Select the new bars: "Improve" works on them next, and the loop plays them.
       selectAnchor = e.range.to;
-      lastAi = { request, target, cursor: from, doc };
+      lastAi = { request, opts, target, cursor: from, doc };
       afterChange(-1);
       const where = e.range.from === e.range.to ? `bar ${e.range.from + 1}` : `bars ${e.range.from + 1}–${e.range.to + 1}`;
       const parts = e.written.length > 1 || e.written.some((w) => w.added) ? `${describeWritten(e.written, doc)}, ` : '';

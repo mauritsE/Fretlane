@@ -19,6 +19,8 @@ import {
   riffRequestProblem,
   riffAsk,
   riffQuestion,
+  riffReference,
+  MAX_REFERENCE_BARS,
   RIFF_SYSTEM_PROMPT,
   riffUserContent,
   songText,
@@ -162,6 +164,29 @@ describe('riff requests', () => {
     expect(riffRequestProblem({ ...ok, focus: 'x'.repeat(24_001) })).toMatch(/fewer bars/);
     expect(riffRequestProblem({ ...ok, song: 'x'.repeat(MAX_SONG_CHARS + 1) })).toMatch(/too long/);
     expect(riffRequestProblem({ ...ok, song: '' })).toMatch(/too long/);
+  });
+
+  it('sends bars marked as a style reference, from this song or another, at the end of the focus', () => {
+    const other = { ...withNotes(song([GUITAR, BASS], 12), [1, 2, 3], 1), title: 'Doom', artist: 'Me' };
+    const ref = riffReference(other, { from: 1, to: 11 })!;
+    // At most MAX_REFERENCE_BARS bars, and only the tracks that play there.
+    expect(ref.bars).toBe(MAX_REFERENCE_BARS);
+    expect(ref.label).toBe('bars 2–9 of "Doom" by Me');
+    expect(ref.text).toContain('Style reference: the guitarist marked bars 2–9 of "Doom" by Me');
+    expect(ref.text).toContain("don't copy it");
+    expect(ref.text).toContain('Track 2 "Bass", bars 2–9:');
+    expect(ref.text).not.toContain('Track 1 "Guitar"');
+    expect(riffReference(other, { from: 8, to: 9 })).toBeNull();
+
+    const doc = withNotes(song(), [0, 1]);
+    const gen = buildRiffRequest(doc, 0, { mode: 'generate', at: 2, bars: 2, prompt: 'like this', reference: ref });
+    expect(gen.focus.endsWith(ref.text)).toBe(true);
+    expect(gen.focus).toContain('Just before it');
+    const imp = buildRiffRequest(doc, 0, { mode: 'improve', range: { from: 0, to: 1 }, prompt: '', reference: ref });
+    expect(imp.focus.endsWith(ref.text)).toBe(true);
+    expect(riffRequestProblem(imp)).toBeNull();
+    // Without one, nothing changes.
+    expect(buildRiffRequest(doc, 0, { mode: 'generate', at: 2, bars: 2, prompt: 'x', reference: null }).focus).not.toContain('Style reference');
   });
 
   it('asks about an unclear style only when the editor can show the question, and only once', () => {
