@@ -25,6 +25,13 @@ A local-first, open-source tab player. The browser app (vanilla TypeScript + Vit
 - Keep maths and parsing in `shared/` so vitest can cover it. Keep browser-only code in `src/`.
 - Do not bundle or fetch copyrighted tabs. Demo tabs must be original; songbook songs must be public-domain melodies (traditional, or composers who died long ago) in our own arrangements.
 
+## Issues, pull requests and merging
+The maintainer's standing instructions (December 2026):
+- **Track work in GitHub issues.** Before starting a change, find its issue or open one: what was asked and why, in plain words. Put `Closes #<n>` in the PR. Open an issue for follow-ups and known gaps instead of only mentioning them in chat. Questions that change nothing need no issue. The repo is public: no personal details, secrets, account data or unfixed security holes in issues (tell the maintainer about those directly).
+- **Merge your own PRs.** When a PR you opened for the maintainer's request is finished, mark it ready and merge it (merge commit) without asking, once CI is green on its latest commit, it has no conflicts and no open review comments, and you ran the checks in `fretlane-verify` that fit the change. Then say what was merged.
+- **Ask first** before merging anything that changes prices, plans or what is Premium, deletes or migrates users' data, weakens security or sign-in, or leaves a product decision open. Don't merge PRs from other people or other sessions unless the maintainer names them.
+- **Merging is not releasing.** Publishing a release, uploading to the App Store and posting marketing still need the maintainer's go-ahead each time.
+
 ## Skills (in `.claude/skills/`)
 - `fretlane-add-song`: importing songs and setting up sync pins.
 - `fretlane-verify`: the verification routine (typecheck, vitest, Playwright e2e with fake YouTube and Spotify, production run) and environment gotchas.
