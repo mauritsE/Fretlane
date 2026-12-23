@@ -451,6 +451,33 @@ await rendered();
 check(stable((await ed()).doc) === docBefore, 'and the song is back as it was');
 await page.keyboard.press('Escape');
 
+// A style reference: select bars, mark them, and the next request carries them as tab.
+for (let i = 0; i < 6; i++) await page.keyboard.press('Control+ArrowLeft');
+await page.keyboard.press('Shift+ArrowRight');
+await page.waitForSelector('.ai-ref button:has-text("Use as style reference")', { timeout: 5000 });
+await page.click('.ai-ref button:has-text("Use as style reference")');
+const refLabel = (await page.locator('.ai-ref-label').textContent()) ?? '';
+check(/^Style reference: bars? 1/.test(refLabel) && refLabel.includes('"E2E Riff"'), `selected bars can be marked as the style reference, and the panel says which (${refLabel})`);
+await page.screenshot({ path: path.join(SHOTS, 'editor-5f-assistant-reference.png') });
+await page.keyboard.press('Escape');
+for (let i = 0; i < 6; i++) await page.keyboard.press('Control+ArrowRight');
+await page.fill('.ai-prompt', 'a funky riff in this style');
+await page.locator('.ai-prompt').evaluate((el) => (el as HTMLTextAreaElement).blur());
+await page.click('.ai-go');
+await page.waitForSelector('.ai-result button:has-text("Try again")', { timeout: 15000 });
+await rendered();
+const withRef = riffRequests.at(-1)!;
+check(
+  withRef.mode === 'generate' && withRef.focus.includes('Style reference: the guitarist marked') && /Track 1 "Guitar", bars? 1/.test(withRef.focus.slice(withRef.focus.indexOf('Style reference'))),
+  'the next request carries the marked bars as tab, with what to take from them',
+);
+await page.keyboard.press('Control+z');
+await rendered();
+check(stable((await ed()).doc) === docBefore, 'Ctrl+Z takes that riff back');
+await page.keyboard.press('Escape');
+await page.click('.ai-ref button[aria-label="Stop using the style reference"]');
+check((await page.locator('.ai-ref.hidden').count()) === 1, '✕ stops using the style reference');
+
 // More parts: a riff with bass and drums gets two new tracks.
 await page.fill('.ai-prompt', 'a riff with bass and drums');
 await page.locator('.ai-prompt').evaluate((el) => (el as HTMLTextAreaElement).blur());

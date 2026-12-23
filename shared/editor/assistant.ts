@@ -116,6 +116,8 @@ export const MAX_PROMPT_CHARS = 600;
  */
 export const MAX_SONG_CHARS = 200_000;
 export const MAX_FOCUS_CHARS = 24_000;
+/** Bars the guitarist can mark as a style reference (riffReference). */
+export const MAX_REFERENCE_BARS = 8;
 /** Parts (tracks) one answer may write. */
 export const MAX_RIFF_PARTS = 4;
 /** The assistant doesn't add tracks beyond this many in a song. */
@@ -448,15 +450,45 @@ export function songText(doc: SongDoc, focusBar = 0): string {
 }
 
 /**
+ * Bars the guitarist marked as the example of the style they want, as text for the focus. It is a
+ * snapshot, taken when they mark the bars, so it can come from another song and stays as it was
+ * while they edit. `label` says which bars, for the editor.
+ */
+export interface RiffReference {
+  label: string;
+  bars: number;
+  text: string;
+}
+
+/**
+ * The reference from bars `range` of `doc` (at most MAX_REFERENCE_BARS, from its first bar): every
+ * track with notes there as tab, with what Claude should take from it. Null when the bars are empty.
+ */
+export function riffReference(doc: SongDoc, range: BarRange): RiffReference | null {
+  const r = normalizeRange(range, doc);
+  const to = Math.min(r.to, r.from + MAX_REFERENCE_BARS - 1);
+  const tracks = doc.tracks.flatMap((_, i) => (doc.bars.slice(r.from, to + 1).some((b) => hasNotes(b, i)) ? [i] : []));
+  if (!tracks.length) return null;
+  const where = r.from === to ? `bar ${r.from + 1}` : `bars ${r.from + 1}–${to + 1}`;
+  const song = `"${doc.title}"${doc.artist ? ` by ${doc.artist}` : ''}`;
+  const text = [
+    `Style reference: the guitarist marked ${where} of ${song} as the example of the style they want. Take its rhythm and picking, techniques, register, harmony and feel, and write something new in that style: don't copy it, and fit it to this song's key, tempo and tunings. It settles what the style means, so there is nothing to ask about the style.`,
+    ...tracks.flatMap((i) => ['', ...tabText(doc, i, r.from, to)]),
+  ].join('\n');
+  return { label: `${where} of ${song}`, bars: to - r.from + 1, text };
+}
+
+/**
  * Builds the request for the bars selected (improve) or for something new at `at` (generate),
  * while the user is on `track`: the whole song, and a focus that names the bars and shows them (or
  * the two bars with music just before the new part) as tab on every track that has notes there,
  * and always on the user's own track. The editor shows Claude's questions, so the request may ask one.
+ * A style reference (riffReference) goes at the end of the focus.
  */
 export function buildRiffRequest(
   doc: SongDoc,
   track: number,
-  opts: { mode: 'improve'; range: BarRange; prompt: string } | { mode: 'generate'; at: number; bars: number; prompt: string },
+  opts: ({ mode: 'improve'; range: BarRange; prompt: string } | { mode: 'generate'; at: number; bars: number; prompt: string }) & { reference?: RiffReference | null },
 ): RiffRequest {
   const t = doc.tracks[track];
   const lines: string[] = [];
@@ -468,6 +500,7 @@ export function buildRiffRequest(
     const r = normalizeRange(opts.range, doc);
     lines.push(`The guitarist is on track ${track + 1} "${t.name}" and selected bars ${r.from + 1}–${r.to + 1}:`);
     showRange(r.from, r.to);
+    if (opts.reference) lines.push('', opts.reference.text);
     const bars = r.to - r.from + 1;
     return { mode: 'improve', prompt: opts.prompt, bars, song: songText(doc, r.from), focus: lines.join('\n'), check: checkContext(doc, r.from, bars), canAsk: true };
   }
@@ -484,6 +517,7 @@ export function buildRiffRequest(
     lines.push('', `Just before it (bars ${Math.max(0, to - 1) + 1}–${to + 1}):`);
     showRange(Math.max(0, to - 1), to);
   } else lines.push('Nothing has been written before it yet.');
+  if (opts.reference) lines.push('', opts.reference.text);
   const bars = Math.min(MAX_RIFF_BARS, Math.max(1, Math.round(opts.bars)));
   return {
     mode: 'generate',
