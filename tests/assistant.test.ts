@@ -501,6 +501,11 @@ describe('server: RiffAssistant', () => {
     expect(params.betas).toEqual(['server-side-fallback-2026-07-01']);
     expect(params.max_tokens).toBe(64000);
     expect(params.output_config.format).toEqual({ type: 'json_schema', schema: RIFF_SCHEMA });
+    // Writing something new thinks harder than improving bars that are there.
+    expect(params.output_config.effort).toBe('high');
+    const improve = fakeClient({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(reply) } as Anthropic.Beta.BetaTextBlock] });
+    await askClaude(improve.client, { ...req, mode: 'improve' });
+    expect((improve.calls[0] as Record<string, any>).output_config.effort).toBe('medium');
     expect(params.messages[0].content[0]).toEqual({ type: 'text', text: 'Song: "x"', cache_control: { type: 'ephemeral' } });
     expect(params.messages[0].content[1].text).toContain('Write something new of exactly 1 bar per part.');
     expect(params.system).toContain('write exactly one part: the track they are working on');
@@ -532,6 +537,8 @@ describe('server: RiffAssistant', () => {
     const second = (calls[1] as { messages: { role: string; content: unknown }[] }).messages;
     expect(second.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
     expect(second[1].content).toBe(JSON.stringify(short));
+    // The correction is asked at the same effort, so it reads the song from the same cache.
+    expect((calls[1] as { output_config: { effort: string } }).output_config.effort).toBe('high');
     expect(second[2].content).toMatch(/Part 1, bar 1 adds up to 3 quarter notes; it needs exactly 4\./);
     // The song and the question are the same turn as before, so the second call reads them from the cache.
     expect(second[0]).toEqual((calls[0] as { messages: unknown[] }).messages[0]);
