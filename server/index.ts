@@ -14,5 +14,6 @@ const server = await startServer({
   libraryDir: path.resolve(envVar('LIBRARY') ?? path.join(ROOT, 'library')),
   assets: SERVE_DIST ? dirAssets(path.join(ROOT, 'dist')) : undefined,
   seed: path.join(ROOT, 'demo'),
+  ...(process.env.npm_package_version ? { appVersion: process.env.npm_package_version } : {}),
 });
 console.log(`${APP_NAME} ${SERVE_DIST ? 'app' : 'API'} running at ${server.url}`);
