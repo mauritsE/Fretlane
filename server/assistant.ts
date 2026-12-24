@@ -11,7 +11,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { envVar } from '../shared/brand.ts';
-import { RIFF_SCHEMA, RIFF_SYSTEM_PROMPT, riffRequestProblem, riffUserContent, type AssistantStatus, type AssistantUsage, type RiffRequest } from '../shared/editor/assistant.ts';
+import { RIFF_SCHEMA, RIFF_SYSTEM_PROMPT, riffEffort, riffRequestProblem, riffUserContent, type AssistantStatus, type AssistantUsage, type RiffRequest } from '../shared/editor/assistant.ts';
 import type { FretlaneCloud } from './cloud.ts';
 import { riffFixPrompt, riffProblems } from '../shared/editor/riffCheck.ts';
 import { HttpError } from './library.ts';
@@ -96,7 +96,7 @@ type Turn = Anthropic.Beta.BetaMessageParam;
 export async function askClaude(client: Anthropic, req: RiffRequest, onEvent?: (e: RiffEvent) => void, signal?: AbortSignal): Promise<ClaudeRiff> {
   const tokens: RiffTokens = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
   const ask: Turn = { role: 'user', content: riffUserContent(req) };
-  const call = (messages: Turn[]) => callClaude(client, messages, tokens, onEvent, signal);
+  const call = (messages: Turn[]) => callClaude(client, messages, riffEffort(req.mode), tokens, onEvent, signal);
   const first = await call([ask]);
   const problems = riffProblems(first.riff, req.bars, req.check);
   let result: ClaudeRiff = { riff: first.riff, tokens, corrected: false };
@@ -122,6 +122,7 @@ export async function askClaude(client: Anthropic, req: RiffRequest, onEvent?: (
 async function callClaude(
   client: Anthropic,
   messages: Turn[],
+  effort: 'high' | 'medium',
   tokens: RiffTokens,
   onEvent?: (e: RiffEvent) => void,
   signal?: AbortSignal,
@@ -138,7 +139,7 @@ async function callClaude(
         fallbacks: 'default',
         system: RIFF_SYSTEM_PROMPT,
         messages,
-        output_config: { effort: 'medium', format: { type: 'json_schema', schema: RIFF_SCHEMA } },
+        output_config: { effort, format: { type: 'json_schema', schema: RIFF_SCHEMA } },
       },
       signal ? { signal } : undefined,
     );

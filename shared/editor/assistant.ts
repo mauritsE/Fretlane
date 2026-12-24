@@ -288,6 +288,14 @@ Styles, artists and genres:
 - Don't make a style up. Ask instead of writing when the traits are unclear: you don't know the artist or name well enough to describe how their parts are written, or the name covers very different sounds (early and late periods, a band with several styles) and neither the guitarist's words nor the song says which. Then put one short, specific question in question, ideally with two or three options to choose from ("Early Metallica, fast down-picked thrash, or the Black Album's slower, heavier groove?"; "I don't know this band well enough. How would you describe their guitar sound?"), and leave parts empty and style and explanation "".
 - Don't ask what the guitarist's words, the selected bars or the song already answer, and don't ask about choices you can make yourself (the exact notes, which chords). When nothing is unclear, question is "".`;
 
+/**
+ * How hard Claude thinks (output_config.effort). Writing something new has nothing to start from,
+ * so it gets more thought; improving reworks bars that are already there.
+ */
+export function riffEffort(mode: RiffMode): 'high' | 'medium' {
+  return mode === 'generate' ? 'high' : 'medium';
+}
+
 /** The question, after the song: where to work and what the guitarist asked. */
 export function riffAsk(req: RiffRequest): string {
   const bars = `exactly ${req.bars} bar${req.bars === 1 ? '' : 's'}`;
