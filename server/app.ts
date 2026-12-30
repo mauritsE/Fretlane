@@ -73,6 +73,8 @@ export interface ServerOptions {
    * it is paid up front, and Apple doesn't allow unlocking features with an outside purchase.
    */
   premiumIncluded?: boolean;
+  /** Shown with the computer's name when signing in to Fretlane Cloud ("Fretlane 0.4.0 · macOS · …"). */
+  appVersion?: string;
 }
 
 export interface RunningServer {
@@ -87,8 +89,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   await library.init(opts.seed);
   const mediaSearch = new MediaSearch(opts.libraryDir);
   await mediaSearch.init();
-  const cloud = new FretlaneCloud(opts.libraryDir, opts.cloud);
+  const cloud = new FretlaneCloud(opts.libraryDir, opts.cloud, undefined, opts.appVersion);
   await cloud.init();
+  // An app signed in before the website kept a sign-in log shows up in it from now on.
+  void cloud.reportSignIn();
   const assistant = new RiffAssistant(cloud);
   // Songs written in Fretlane are backed up to Fretlane Cloud while signed in; catch up on changes
   // made while signed out or offline.
