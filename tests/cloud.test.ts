@@ -10,6 +10,7 @@ import {
   cloudTabMedia,
   cloudTabToSongInput,
   connectUrl,
+  deviceLabel,
   isLoopbackHttpUrl,
   summarizeCloudTab,
   type CloudConfig,
@@ -54,6 +55,16 @@ describe('shared cloud helpers', () => {
     expect(url.origin + url.pathname).toBe('https://site.example/connect');
     expect(url.searchParams.get('return')).toBe('http://localhost:5173/api/cloud/callback');
     expect(url.searchParams.get('state')).toBe('s t');
+    expect(url.searchParams.has('device')).toBe(false);
+    const named = new URL(connectUrl('https://site.example', 'http://localhost:5173/api/cloud/callback', 's', 'Fretlane 0.4.0 · macOS · Studio-Mac'));
+    expect(named.searchParams.get('device')).toBe('Fretlane 0.4.0 · macOS · Studio-Mac');
+  });
+
+  it('describes this app for the approval page and the sign-in log', () => {
+    expect(deviceLabel('Fretlane', '0.4.0', 'darwin', 'Studio-Mac.local')).toBe('Fretlane 0.4.0 · macOS · Studio-Mac');
+    expect(deviceLabel('Fretlane', undefined, 'win32', 'DESKTOP-1<script>')).toBe('Fretlane · Windows · DESKTOP-1script');
+    expect(deviceLabel('Fretlane', '0.4.0', 'freebsd', '')).toBe('Fretlane 0.4.0 · freebsd');
+    expect(deviceLabel('Fretlane', '0.4.0', 'linux', 'x'.repeat(200)).length).toBe(80);
   });
 
   it('finds the file extension', () => {
@@ -147,6 +158,10 @@ class FakeSupabase {
     return null;
   }
 
+  /** Whether the website keeps a sign-in log (/api/public/app/connection); an older one answers 404. */
+  signInLog = false;
+  reports: { method: string; state?: string; device?: string }[] = [];
+
   assistantUsage: unknown = null; // the month's usage, 'no-plan', or null for an older website
   /** The website's answer to a riff request: NDJSON lines when the app asks for the stream, else JSON. */
   riffLines: string[] | null = null;
@@ -177,6 +192,10 @@ class FakeSupabase {
     const token = headers.get('authorization')?.replace('Bearer ', '') ?? '';
     if (!this.accessTokens.has(token)) return Response.json({ message: 'JWT expired' }, { status: 401 });
     if (url.pathname === '/auth/v1/user') return Response.json({ id: 'user-1', email: 'me@example.com' });
+    if (url.pathname === '/api/public/app/connection' && this.signInLog) {
+      this.reports.push({ method: init?.method ?? 'GET', ...(body.state ? { state: body.state } : {}), ...(body.device ? { device: body.device } : {}) });
+      return Response.json({ ok: true });
+    }
     const written = this.write(url, init);
     if (written) return written;
     // The website's assistant route: the month's bars, 402 without a paid plan, or (null) a website
@@ -309,6 +328,45 @@ describe('FretlaneCloud', () => {
     expect((await c.logout()).connected).toBe(false);
     expect(fake.calls.some((call) => call.startsWith('POST /auth/v1/logout'))).toBe(true);
     await expect(c.listTabs()).rejects.toThrow(/Not signed in/);
+  });
+
+  it("tells the website's sign-in log which computer signed in, and when it signs out", async () => {
+    fake.signInLog = true;
+    const c = new FretlaneCloud(root, CONFIG, fake.fetch, '0.4.0');
+    await c.init();
+    const login = new URL(c.startLogin(CALLBACK).url);
+    const state = login.searchParams.get('state')!;
+    const device = login.searchParams.get('device')!;
+    expect(device).toMatch(/^Fretlane 0\.4\.0 · /);
+    await c.finishLogin(state, 'good-hash');
+    expect(fake.reports).toEqual([{ method: 'POST', state, device }]);
+    expect(JSON.parse(await fs.readFile(path.join(root, 'cloud.json'), 'utf8')).reported).toBe(true);
+    // Already in the log: starting the app again doesn't report it twice.
+    const again = new FretlaneCloud(root, CONFIG, fake.fetch, '0.4.0');
+    await again.init();
+    await again.reportSignIn();
+    expect(fake.reports).toHaveLength(1);
+    await again.logout();
+    expect(fake.reports[1]).toEqual({ method: 'DELETE' });
+    // The sign-out is reported while the session still works, before it is revoked.
+    const calls = fake.calls.filter((call) => /app\/connection|auth\/v1\/logout/.test(call));
+    expect(calls.at(-2)).toMatch(/^DELETE \/api\/public\/app\/connection/);
+    expect(calls.at(-1)).toMatch(/^POST \/auth\/v1\/logout/);
+  });
+
+  it('reports a sign-in from before the log existed once the website keeps one', async () => {
+    const c = await cloud();
+    await signIn(c); // the website has no log yet (404): signing in works all the same
+    expect(c.status().connected).toBe(true);
+    expect(fake.reports).toEqual([]);
+    fake.signInLog = true;
+    const later = await cloud();
+    await later.reportSignIn();
+    expect(fake.reports).toHaveLength(1);
+    expect(fake.reports[0]).toMatchObject({ method: 'POST' });
+    expect(fake.reports[0].state).toBeUndefined();
+    fake.offline = true;
+    await expect((await cloud()).reportSignIn()).resolves.toBeUndefined();
   });
 
   it("tells whether the assistant can be used, with the plan's bars this month", async () => {
